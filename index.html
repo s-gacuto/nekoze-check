@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>猫背チェック（自動計測版）</title>
+  <meta name="claude:search" content="姿勢の前傾角度を表示し、猫背の累計時間を自動で計測する猫背チェックアプリ。20度以上で警告音と赤い警告表示が出る。「計測を開始」を押した時点の姿勢を0度として、計測中だけ判定と時間記録を行う。リセットボタンで時間をゼロに戻せる。">
+  <!-- Tailwind CSS の読み込み -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts (Inter / Noto Sans JP) -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&family=Noto+Sans+JP:wght@400;700;900&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+    }
+  </style>
+</head>
+<body id="app-bg" class="bg-white text-slate-800 min-h-screen flex flex-col justify-between transition-colors duration-300 select-none">
+
+  <!-- メインコンテナ（スマホで片手操作しやすい中央寄せ1画面レイアウト） -->
+  <div class="w-full max-w-md mx-auto p-4 flex-1 flex flex-col justify-between gap-4">
+
+    <!-- 1. ヘッダー＆警告バナー -->
+    <header class="space-y-3">
+      <div class="flex items-center justify-between pt-1">
+        <h1 class="text-lg font-extrabold tracking-tight text-slate-700 flex items-center gap-2">
+          <span class="inline-block w-3 h-3 rounded-full bg-blue-600"></span>
+          猫背チェック
+        </h1>
+        <!-- 警告音 ON/OFF スイッチ -->
+        <label class="flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-full cursor-pointer active:scale-95 transition">
+          <input id="sound-checkbox" type="checkbox" checked class="w-4 h-4 accent-blue-600 rounded">
+          <span class="text-xs font-bold text-slate-600">警告音 ON</span>
+        </label>
+      </div>
+
+      <!-- 猫背検知時のみ表示される上部警告バナー -->
+      <div id="warning-banner" class="hidden rounded-2xl bg-red-600 text-white px-4 py-3 text-center font-bold text-sm shadow-lg animate-bounce">
+        ⚠️ 背筋が丸まっています！姿勢を正しましょう
+      </div>
+    </header>
+
+    <!-- 2. メイン表示エリア（姿勢ステータス＆現在の角度） -->
+    <main class="space-y-4 my-auto">
+      <section id="status-card" class="rounded-3xl bg-slate-50 border-2 border-slate-200 p-6 text-center transition-colors duration-300 shadow-sm">
+        <p class="text-xs font-bold text-slate-500 mb-2">現在の前傾角度</p>
+        <div class="flex justify-center my-1">
+          <div class="relative inline-block">
+            <span id="angle-text" class="block text-7xl leading-none font-black tracking-tighter text-slate-800">--</span>
+            <span class="absolute left-full top-0 ml-0.5 text-3xl leading-none font-bold text-slate-500">°</span>
+          </div>
+        </div>
+        <div class="mt-3">
+          <span id="status-message" class="inline-block px-4 py-1.5 rounded-full text-sm font-bold bg-slate-400 text-white">
+            計測していません
+          </span>
+        </div>
+      </section>
+
+      <!-- 3. 猫背時間の記録エリア（常に自動計測） -->
+      <section class="rounded-3xl bg-slate-50 border border-slate-200 p-5 text-center space-y-4 shadow-sm">
+        <div>
+          <div class="flex items-center justify-center gap-1.5">
+            <span id="measure-dot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+            <p id="measure-label" class="text-xs font-bold text-slate-500">猫背になっていた累計時間（停止中）</p>
+          </div>
+          <p id="slouch-timer" class="text-5xl font-black text-slate-800 mt-2 tracking-wider tabular-nums">
+            00:00
+          </p>
+        </div>
+
+        <!-- 操作ボタン：リセットと基準姿勢セット -->
+        <div class="grid grid-cols-2 gap-3 pt-1">
+          <button id="reset-btn" type="button" class="py-3.5 px-2 rounded-2xl bg-slate-200 hover:bg-slate-300 active:scale-95 text-slate-700 font-bold text-sm transition">
+            時間をリセット
+          </button>
+          <button id="calibrate-btn" type="button" class="py-3.5 px-2 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-sm shadow transition">
+            計測を開始（今の角度を0°）
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <!-- 4. M5Stack連携前のテスト用スライダー -->
+    <footer class="rounded-2xl bg-slate-800 text-white p-4 space-y-3 shadow-md">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2 text-xs font-bold">
+          <span id="ble-dot" class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+          <span id="ble-status">M5Stick 未接続</span>
+        </div>
+        <button id="ble-btn" type="button" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-xs font-bold transition">接続する</button>
+      </div>
+      <div class="flex justify-between text-xs font-bold">
+        <span>テスト用スライダー（生の角度）</span>
+        <span id="slider-val-label" class="text-blue-300">10°</span>
+      </div>
+      <input id="angle-slider" type="range" min="0" max="60" value="10" class="w-full h-2 bg-slate-600 rounded-lg accent-blue-500 cursor-pointer">
+      <div class="flex justify-between text-[10px] text-slate-400">
+        <span>0°（垂直）</span>
+        <span>20°（猫背ライン）</span>
+        <span>60°（前傾）</span>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    // ==========================================
+    // 設定・状態変数
+    // ==========================================
+    const SLOUCH_THRESHOLD = 20; // 基準から20度以上で猫背と判定
+    let rawAngle = 10;           // M5Stackから届く生の傾き角度
+    let baseAngle = 0;           // 0°として記憶した基準角度
+    let slouchSeconds = 0;       // 猫背の累計時間（秒）
+    let lastBeepTime = 0;        // 最後に警告音を鳴らした時刻
+    let measuring = false;       // 計測中かどうか（開始ボタンで true）
+
+    // HTML要素の取得
+    const appBg = document.getElementById('app-bg');
+    const warningBanner = document.getElementById('warning-banner');
+    const statusCard = document.getElementById('status-card');
+    const angleText = document.getElementById('angle-text');
+    const statusMessage = document.getElementById('status-message');
+    const soundCheckbox = document.getElementById('sound-checkbox');
+    const slouchTimer = document.getElementById('slouch-timer');
+    const resetBtn = document.getElementById('reset-btn');
+    const calibrateBtn = document.getElementById('calibrate-btn');
+    const measureDot = document.getElementById('measure-dot');
+    const measureLabel = document.getElementById('measure-label');
+    const angleSlider = document.getElementById('angle-slider');
+    const sliderValLabel = document.getElementById('slider-val-label');
+
+    // 基準姿勢からの相対角度を計算する関数
+    function getRelativeAngle() {
+      return Math.max(0, Math.round(rawAngle - baseAngle));
+    }
+
+    // 秒数を「00:00」形式にフォーマットする関数
+    function formatTime(totalSeconds) {
+      const mins = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+      const secs = String(totalSeconds % 60).padStart(2, '0');
+      return `${mins}:${secs}`;
+    }
+
+    // ==========================================
+    // 画面の見た目と判定を更新する関数
+    // ==========================================
+    function updateDisplay() {
+      const currentAngle = getRelativeAngle();
+      sliderValLabel.textContent = rawAngle + '°';
+
+      // 計測していないときは判定・警告をすべて止める
+      if (!measuring) {
+        angleText.textContent = '--';
+        appBg.classList.remove('bg-red-50');
+        appBg.classList.add('bg-white');
+        statusCard.className = 'rounded-3xl bg-slate-50 border-2 border-slate-200 p-6 text-center transition-colors duration-300 shadow-sm';
+        statusMessage.textContent = '計測していません';
+        statusMessage.className = 'inline-block px-4 py-1.5 rounded-full text-sm font-bold bg-slate-400 text-white';
+        warningBanner.classList.add('hidden');
+        measureDot.className = 'w-2 h-2 rounded-full bg-slate-400';
+        measureLabel.textContent = '猫背になっていた累計時間（停止中）';
+        calibrateBtn.textContent = '計測を開始（今の角度を0°）';
+        calibrateBtn.className = 'py-3.5 px-2 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-sm shadow transition';
+        return;
+      }
+
+      angleText.textContent = currentAngle;
+      measureDot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
+      measureLabel.textContent = '猫背になっていた累計時間（計測中）';
+      calibrateBtn.textContent = '計測を停止';
+      calibrateBtn.className = 'py-3.5 px-2 rounded-2xl bg-slate-700 hover:bg-slate-800 active:scale-95 text-white font-bold text-sm shadow transition';
+
+      const isSlouch = currentAngle >= SLOUCH_THRESHOLD;
+
+      if (isSlouch) {
+        // 猫背（20°以上）のとき：画面全体を赤系に変化させ警告を表示
+        appBg.classList.remove('bg-white');
+        appBg.classList.add('bg-red-50');
+        statusCard.className = 'rounded-3xl bg-red-100 border-2 border-red-400 p-6 text-center transition-colors duration-300 shadow-sm';
+        statusMessage.textContent = '猫背警告！';
+        statusMessage.className = 'inline-block px-4 py-1.5 rounded-full text-sm font-bold bg-red-600 text-white';
+        warningBanner.classList.remove('hidden');
+
+        // 警告音 ON の場合、2秒おきにビープ音を鳴らす
+        if (soundCheckbox.checked && Date.now() - lastBeepTime > 2000) {
+          playMeow();
+          lastBeepTime = Date.now();
+        }
+      } else {
+        // 良い姿勢のとき：緑系の通常画面に戻す
+        appBg.classList.remove('bg-red-50');
+        appBg.classList.add('bg-white');
+        statusCard.className = 'rounded-3xl bg-emerald-50 border-2 border-emerald-200 p-6 text-center transition-colors duration-300 shadow-sm';
+        statusMessage.textContent = '姿勢OK';
+        statusMessage.className = 'inline-block px-4 py-1.5 rounded-full text-sm font-bold bg-emerald-500 text-white';
+        warningBanner.classList.add('hidden');
+      }
+    }
+
+    // ==========================================
+    // 警告音（猫の鳴き声）を鳴らす関数（Web Audioで合成）
+    // ==========================================
+    let audioCtx = null;
+    function playMeow() {
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+        const t = audioCtx.currentTime;
+        const dur = 0.8;
+
+        // 声のもと：ピッチが「ニャ」で上がり「ァ〜」で下がる
+        const osc = audioCtx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(380, t);
+        osc.frequency.linearRampToValueAtTime(760, t + 0.25);
+        osc.frequency.linearRampToValueAtTime(500, t + dur);
+
+        // 少しだけ震わせる（ビブラート）
+        const lfo = audioCtx.createOscillator();
+        const lfoGain = audioCtx.createGain();
+        lfo.frequency.value = 6;
+        lfoGain.gain.value = 14;
+        lfo.connect(lfoGain);
+        lfoGain.connect(osc.frequency);
+
+        // 口の形（フォルマント）を動かして「ニャー」っぽくする
+        const f1 = audioCtx.createBiquadFilter();
+        f1.type = 'bandpass';
+        f1.Q.value = 5;
+        f1.frequency.setValueAtTime(600, t);
+        f1.frequency.linearRampToValueAtTime(950, t + 0.25);
+        f1.frequency.linearRampToValueAtTime(500, t + dur);
+
+        const f2 = audioCtx.createBiquadFilter();
+        f2.type = 'bandpass';
+        f2.Q.value = 6;
+        f2.frequency.setValueAtTime(1700, t);
+        f2.frequency.linearRampToValueAtTime(2500, t + 0.25);
+        f2.frequency.linearRampToValueAtTime(1200, t + dur);
+        const f2Gain = audioCtx.createGain();
+        f2Gain.gain.value = 0.6;
+
+        // 音量の形：さっと立ち上がって、ゆっくり消える
+        const env = audioCtx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(1.0, t + 0.06);
+        env.gain.setValueAtTime(1.0, t + 0.3);
+        env.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+        osc.connect(f1);
+        osc.connect(f2);
+        f1.connect(env);
+        f2.connect(f2Gain);
+        f2Gain.connect(env);
+        env.connect(audioCtx.destination);
+
+        osc.start(t);
+        lfo.start(t);
+        osc.stop(t + dur);
+        lfo.stop(t + dur);
+      } catch (e) {
+        // ユーザー操作前の自動再生制限などは無視
+      }
+    }
+
+    // ==========================================
+    // 1秒ごとのタイマー処理（計測中だけ猫背時間を加算）
+    // ==========================================
+    setInterval(() => {
+      if (measuring && getRelativeAngle() >= SLOUCH_THRESHOLD) {
+        slouchSeconds++;
+        slouchTimer.textContent = formatTime(slouchSeconds);
+      }
+    }, 1000);
+
+    // ==========================================
+    // ボタン・スライダーの操作イベント
+    // ==========================================
+    // スライダー操作時（将来M5Stackと連携する際は rawAngle に受信値を代入して updateDisplay() を呼ぶ）
+    angleSlider.addEventListener('input', (e) => {
+      rawAngle = Number(e.target.value);
+      updateDisplay();
+    });
+
+    // 「時間をリセット」ボタン
+    resetBtn.addEventListener('click', () => {
+      slouchSeconds = 0;
+      slouchTimer.textContent = formatTime(slouchSeconds);
+    });
+
+    // 「計測を開始 / 停止」ボタン
+    // 開始した瞬間の角度を0°として記憶し、停止するまでその基準で判定する
+    calibrateBtn.addEventListener('click', () => {
+      if (!measuring) {
+        baseAngle = rawAngle;
+        measuring = true;
+        lastBeepTime = Date.now(); // 開始直後に鳴らないようにする
+      } else {
+        measuring = false;
+      }
+      updateDisplay();
+    });
+
+    // ==========================================
+    // M5Stick 連携（Web Bluetooth）
+    // ==========================================
+    const BLE_SERVICE_UUID = '9f1d3a10-6b2e-4c57-a8d4-2e7b5c1f0a90';
+    const BLE_CHAR_UUID = '9f1d3a11-6b2e-4c57-a8d4-2e7b5c1f0a90';
+    const bleBtn = document.getElementById('ble-btn');
+    const bleDot = document.getElementById('ble-dot');
+    const bleStatus = document.getElementById('ble-status');
+    let bleDevice = null;
+
+    function setBleState(text, dotClass, btnText) {
+      bleStatus.textContent = text;
+      bleDot.className = 'w-2.5 h-2.5 rounded-full ' + dotClass;
+      bleBtn.textContent = btnText;
+    }
+
+    // M5Stickから角度が届くたびに呼ばれる
+    function onAngleNotify(event) {
+      const v = parseFloat(new TextDecoder().decode(event.target.value));
+      if (Number.isNaN(v)) return;
+      rawAngle = v;
+      angleSlider.value = Math.min(60, Math.max(0, v));
+      updateDisplay();
+    }
+
+    function onBleDisconnected() {
+      bleDevice = null;
+      rawAngle = baseAngle; // 切断中は誤警告を出さないよう「姿勢OK」に戻す
+      setBleState('M5Stick 切断されました', 'bg-slate-500', '接続する');
+      updateDisplay();
+    }
+
+    async function connectBle() {
+      if (!navigator.bluetooth) {
+        setBleState('このブラウザはBluetooth非対応です', 'bg-red-500', '接続する');
+        return;
+      }
+      try {
+        setBleState('接続中…', 'bg-yellow-400', '接続中');
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ services: [BLE_SERVICE_UUID] }]
+        });
+        bleDevice.addEventListener('gattserverdisconnected', onBleDisconnected);
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(BLE_SERVICE_UUID);
+        const ch = await service.getCharacteristic(BLE_CHAR_UUID);
+        ch.addEventListener('characteristicvaluechanged', onAngleNotify);
+        await ch.startNotifications();
+        setBleState('M5Stick 接続中', 'bg-emerald-400', '切断');
+      } catch (e) {
+        bleDevice = null;
+        const cancelled = e && e.name === 'NotFoundError';
+        setBleState(cancelled ? 'M5Stick 未接続' : '接続できませんでした', cancelled ? 'bg-slate-500' : 'bg-red-500', '接続する');
+      }
+    }
+
+    bleBtn.addEventListener('click', () => {
+      if (bleDevice && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+      } else {
+        connectBle();
+      }
+    });
+
+    // 初期描画
+    updateDisplay();
+  </script>
+</body>
+</html>
