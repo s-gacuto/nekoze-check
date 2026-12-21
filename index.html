@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>猫背チェック（自動計測版）</title>
-  <meta name="claude:search" content="姿勢の前傾角度を表示し、猫背の累計時間を自動で計測する猫背チェックアプリ。20度以上で警告音と赤い警告表示が出る。「計測を開始」を押した時点の姿勢を0度として、計測中だけ判定と時間記録を行う。リセットボタンで時間をゼロに戻せる。">
+  <meta name="claude:search" content="姿勢の前傾角度を表示し、猫背の累計時間を自動で計測する猫背チェックアプリ。30度以上の猫背が10秒続くと警告音と赤い警告表示が出る。「計測を開始」を押した時点の姿勢を0度として、計測中だけ判定と時間記録を行う。リセットボタンで時間をゼロに戻せる。">
   <!-- Tailwind CSS の読み込み -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Google Fonts (Inter / Noto Sans JP) -->
@@ -97,7 +97,7 @@
       <input id="angle-slider" type="range" min="0" max="60" value="10" class="w-full h-2 bg-slate-600 rounded-lg accent-blue-500 cursor-pointer">
       <div class="flex justify-between text-[10px] text-slate-400">
         <span>0°（垂直）</span>
-        <span>20°（猫背ライン）</span>
+        <span>30°（猫背ライン）</span>
         <span>60°（前傾）</span>
       </div>
     </footer>
@@ -108,7 +108,9 @@
     // ==========================================
     // 設定・状態変数
     // ==========================================
-    const SLOUCH_THRESHOLD = 20; // 基準から20度以上で猫背と判定
+    const SLOUCH_THRESHOLD = 30; // 基準から30度以上で猫背と判定
+    const WARN_DELAY_MS = 10000; // 猫背がこの時間（10秒）続いたら警告
+    let slouchStartTime = null;  // 猫背になり始めた時刻（猫背でなければ null）
     let rawAngle = 10;           // M5Stackから届く生の傾き角度
     let baseAngle = 0;           // 0°として記憶した基準角度
     let slouchSeconds = 0;       // 猫背の累計時間（秒）
@@ -173,8 +175,25 @@
 
       const isSlouch = currentAngle >= SLOUCH_THRESHOLD;
 
+      // 猫背になり始めた時刻を記録（姿勢が戻ったらリセット）
       if (isSlouch) {
-        // 猫背（20°以上）のとき：画面全体を赤系に変化させ警告を表示
+        if (slouchStartTime === null) slouchStartTime = Date.now();
+      } else {
+        slouchStartTime = null;
+      }
+      const slouchElapsed = isSlouch ? Date.now() - slouchStartTime : 0;
+
+      if (isSlouch && slouchElapsed < WARN_DELAY_MS) {
+        // 猫背になってから10秒たつまでは警告せず、注意表示だけ出す
+        appBg.classList.remove('bg-red-50');
+        appBg.classList.add('bg-white');
+        statusCard.className = 'rounded-3xl bg-amber-50 border-2 border-amber-300 p-6 text-center transition-colors duration-300 shadow-sm';
+        const remain = Math.ceil((WARN_DELAY_MS - slouchElapsed) / 1000);
+        statusMessage.textContent = '猫背ぎみ… あと' + remain + '秒で警告';
+        statusMessage.className = 'inline-block px-4 py-1.5 rounded-full text-sm font-bold bg-amber-500 text-white';
+        warningBanner.classList.add('hidden');
+      } else if (isSlouch) {
+        // 猫背が10秒続いたとき：画面全体を赤系に変化させ警告を表示
         appBg.classList.remove('bg-white');
         appBg.classList.add('bg-red-50');
         statusCard.className = 'rounded-3xl bg-red-100 border-2 border-red-400 p-6 text-center transition-colors duration-300 shadow-sm';
@@ -276,6 +295,7 @@
         slouchSeconds++;
         slouchTimer.textContent = formatTime(slouchSeconds);
       }
+      updateDisplay();
     }, 1000);
 
     // ==========================================
@@ -303,6 +323,7 @@
       } else {
         measuring = false;
       }
+      slouchStartTime = null;
       updateDisplay();
     });
 
